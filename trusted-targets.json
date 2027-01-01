@@ -1,0 +1,15 @@
+{
+  "schema": "fde.trusted_targets.v1",
+  "targets": {
+    "example-target": {
+      "remote": "https://github.com/example/example-target.git",
+      "registry_id": "example-gates-1",
+      "base_commit": "0123456789abcdef0123456789abcdef01234567",
+      "head": "0123456789abcdef0123456789abcdef01234567",
+      "tree": "76543210fedcba9876543210fedcba9876543210",
+      "commands": {
+        "ops": {"argv": ["python", "scripts/ops_check.py", "--profile", "full"], "script_sha256": "50d858e0985ecc7f60418aaf0cc5ab587f42c2570a884095a9e8ccacd0f6545c"}
+      }
+    }
+  }
+}
