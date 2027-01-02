@@ -1,204 +1,125 @@
 from __future__ import annotations
 
 import json
-import subprocess
-import sys
 from datetime import datetime, timezone
-from pathlib import Path
 
 import pytest
+from samples import DELETE, changed, write_json
 
-from scripts.fde_task_manager import (
-    InvalidTaskError,
-    build_manager_plan,
-    normalize_task,
-)
-
+from scripts import fde_task_manager as manager
+from scripts.fde_task_manager import InvalidTaskError, build_manager_plan, normalize_task
 
 NOW = datetime(2026, 7, 27, 12, 0, tzinfo=timezone.utc)
+TASK = {
+    "schema": "fde.manager_task.v1",
+    "task_id": "safe",
+    "title": "安全な案件",
+    "created_at": "2026-07-26T00:00:00Z",
+    "people_impact": "none",
+    "commitment": "none",
+    "deadline": None,
+    "harm_risk": "none",
+    "external_boundary": "none",
+    "runnable": True,
+    "blocked_reason": None,
+    "workflow_manifest": "examples/target_workflow.json",
+    "target_repo": "../demo",
+    "closure_rule": "evidence_required",
+}
 
 
-def task(task_id: str, **overrides):
-    payload = {
-        "schema": "fde.manager_task.v1",
-        "task_id": task_id,
-        "title": task_id,
-        "created_at": "2026-07-26T00:00:00Z",
-        "people_impact": "none",
-        "commitment": "none",
-        "deadline": None,
-        "harm_risk": "none",
-        "external_boundary": "none",
-        "runnable": True,
-        "blocked_reason": None,
-        "workflow_manifest": "examples/target_workflow.json",
-        "target_repo": "C:/repo",
-        "closure_rule": "evidence_required",
-    }
-    payload.update(overrides)
-    return payload
+def task(task_id: str, **changes) -> dict:
+    return {**TASK, "task_id": task_id, **changes}
 
 
-def test_trust_and_commitment_impact_outrank_internal_improvement():
-    plan = build_manager_plan(
-        [
-            task("internal", title="内部基盤を改善"),
-            task(
-                "promise",
-                people_impact="waiting_person",
-                commitment="explicit",
-                deadline="2026-07-27T10:00:00Z",
-                harm_risk="reputation",
-            ),
-        ],
-        now=NOW,
-    )
-
-    assert [item["task_id"] for item in plan["selected"]] == [
+def test_trust_and_commitment_outrank_internal_improvement() -> None:
+    promise = task(
         "promise",
-        "internal",
-    ]
-    assert plan["selected"][0]["priority_reasons"][:3] == [
-        "overdue",
-        "explicit_commitment",
-        "waiting_person",
-    ]
-
-
-def test_external_boundary_goes_to_decision_box_without_execution():
-    plan = build_manager_plan(
-        [
-            task(
-                "push",
-                external_boundary="git_push",
-                people_impact="waiting_person",
-                commitment="explicit",
-            )
-        ],
-        now=NOW,
+        people_impact="waiting_person",
+        commitment="explicit",
+        deadline="2026-07-27T10:00:00Z",
+        harm_risk="reputation",
     )
-
-    item = plan["selected"][0]
-    assert item["route"] == "human_review_required"
-    assert item["execute"] is False
-    assert plan["decision_box"][0]["task_id"] == "push"
-
-
-def test_safe_registered_workflow_is_only_declared_ready():
-    plan = build_manager_plan([task("safe")], now=NOW)
-
-    item = plan["selected"][0]
-    assert item["route"] == "target_workflow"
-    assert item["execute"] is True
-    assert item["closure_rule"] == "evidence_required"
-    assert plan["external_actions_performed"] is False
-
-
-def test_manager_limits_active_batch_to_three_and_orders_oldest_first_on_tie():
-    tasks = [
-        task("new", created_at="2026-07-27T09:00:00Z"),
-        task("oldest", created_at="2026-07-20T09:00:00Z"),
-        task("middle", created_at="2026-07-25T09:00:00Z"),
-        task("fourth", created_at="2026-07-26T09:00:00Z"),
-    ]
-
-    plan = build_manager_plan(tasks, now=NOW, limit=3)
-
-    assert [item["task_id"] for item in plan["selected"]] == [
-        "oldest",
-        "middle",
-        "fourth",
-    ]
-    assert [item["task_id"] for item in plan["queued"]] == ["new"]
-
-
-def test_blocked_task_is_routed_to_self_resolve_not_marked_done():
-    plan = build_manager_plan(
-        [
-            task(
-                "blocked",
-                runnable=False,
-                blocked_reason="runtime_unavailable",
-            )
-        ],
-        now=NOW,
-    )
-
-    item = plan["selected"][0]
-    assert item["route"] == "self_resolve"
-    assert item["execute"] is False
-    assert item["state"] == "blocked"
-
-
-def test_required_manager_fields_fail_closed():
-    payload = task("missing")
-    del payload["closure_rule"]
-
-    with pytest.raises(InvalidTaskError, match="closure_rule"):
-        normalize_task(payload, now=NOW)
+    plan = build_manager_plan([task("internal"), promise], now=NOW)
+    assert [item["task_id"] for item in plan["selected"]] == ["promise", "internal"]
+    assert plan["selected"][0]["priority_reasons"][:3] == ["overdue", "explicit_commitment", "waiting_person"]
 
 
 @pytest.mark.parametrize(
-    ("field", "value"),
+    ("changes", "route", "state"),
     [
-        ("people_impact", "maybe"),
-        ("commitment", "probably"),
-        ("harm_risk", "catastrophic"),
-        ("runnable", "yes"),
+        ({}, "target_workflow", "ready"),
+        ({"external_boundary": "git_push"}, "human_review_required", "waiting_human_review"),
+        ({"external_boundary": "unknown"}, "human_review_required", "unknown_external_boundary"),
+        ({"runnable": False, "blocked_reason": "runtime_unavailable"}, "self_resolve", "blocked"),
+        ({"workflow_manifest": None}, "inspect", "needs_workflow_mapping"),
     ],
 )
-def test_task_schema_rejects_ambiguous_values(field, value):
-    with pytest.raises(InvalidTaskError, match="invalid task schema"):
-        normalize_task(task("ambiguous", **{field: value}), now=NOW)
+def test_only_safe_registered_work_is_declared_ready(changes, route, state) -> None:
+    plan = build_manager_plan([task("one", **changes)], now=NOW)
+    item = plan["selected"][0]
+    assert (item["route"], item["state"]) == (route, state)
+    assert item["execute"] is (route == "target_workflow")
+    assert item["closure_rule"] == "evidence_required"
+    assert [entry["task_id"] for entry in plan["decision_box"]] == ["one"] * (route == "human_review_required")
+    assert plan["external_actions_performed"] is False
 
 
-def test_task_schema_rejects_uncontracted_fields():
-    with pytest.raises(InvalidTaskError, match="invalid task schema"):
-        normalize_task(task("extra", guessed_priority=999), now=NOW)
+def test_batch_is_limited_to_three_and_ties_go_to_the_oldest() -> None:
+    days = {"new": 27, "oldest": 20, "middle": 25, "fourth": 26}
+    tasks = [task(name, created_at=f"2026-07-{day}T09:00:00Z") for name, day in days.items()]
+    plan = build_manager_plan(tasks, now=NOW, limit=3)
+    assert [item["task_id"] for item in plan["selected"]] == ["oldest", "middle", "fourth"]
+    assert [item["task_id"] for item in plan["queued"]] == ["new"]
+    with pytest.raises(ValueError, match="between 1 and 3"):
+        build_manager_plan(tasks, now=NOW, limit=4)
 
 
-def test_manager_rejects_duplicate_task_ids():
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"closure_rule": DELETE}, "closure_rule"),
+        ({"people_impact": "maybe"}, "invalid task schema"),
+        ({"commitment": "probably"}, "invalid task schema"),
+        ({"harm_risk": "catastrophic"}, "invalid task schema"),
+        ({"runnable": "yes"}, "invalid task schema"),
+        ({"guessed_priority": 999}, "invalid task schema"),
+    ],
+)
+def test_ambiguous_tasks_fail_closed(changes, message) -> None:
+    with pytest.raises(InvalidTaskError, match=message):
+        normalize_task(changed(TASK, changes), now=NOW)
+
+
+def test_duplicate_task_ids_are_rejected() -> None:
     with pytest.raises(InvalidTaskError, match="duplicate task_id"):
-        build_manager_plan([task("same"), task("same")], now=NOW)
+        build_manager_plan([TASK, TASK], now=NOW)
 
 
-def test_manager_rejects_oversized_input_file(tmp_path):
-    path = tmp_path / "too-large.json"
-    path.write_bytes(b" " * (2 * 1024 * 1024 + 1))
-    completed = subprocess.run(
-        [sys.executable, "scripts/fde_task_manager.py", str(path), "--json"],
-        cwd=Path(__file__).resolve().parents[1],
-        check=False,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-    )
-    assert completed.returncode == 1
-    assert json.loads(completed.stdout)["reason"] == "input exceeds 2 MiB"
+def test_cli_rejects_oversized_input(tmp_path, cli) -> None:
+    source = tmp_path / "too-large.json"
+    source.write_bytes(b" " * (manager.MAX_INPUT_BYTES + 1))
+    code, output = cli(manager, source, "--json")
+    assert code == 1
+    assert json.loads(output)["reason"] == "input exceeds 2 MiB"
 
 
-def test_cli_emits_plan_without_runtime_execution_and_preserves_utf8(tmp_path):
-    path = tmp_path / "tasks.json"
-    path.write_text(
-        json.dumps(
-            {"tasks": [task("safe", title="日本語の安全な案件")]},
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
-    )
+def test_cli_prints_a_plan_and_keeps_utf8(tmp_path, cli) -> None:
+    code, output = cli(manager, write_json(tmp_path / "tasks.json", {"tasks": [TASK]}), "--json")
+    plan = json.loads(output)
+    assert code == 0
+    assert "安全な案件" in output
+    assert plan["selected"][0]["task_id"] == "safe"
+    assert "results" not in plan
+    assert plan["external_actions_performed"] is False
 
-    completed = subprocess.run(
-        [sys.executable, "scripts/fde_task_manager.py", str(path), "--json"],
-        cwd=Path(__file__).resolve().parents[1],
-        check=False,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-    )
 
-    assert completed.returncode == 0
-    payload = json.loads(completed.stdout)
-    assert payload["selected"][0]["task_id"] == "safe"
-    assert payload["selected"][0]["title"] == "日本語の安全な案件"
-    assert "results" not in payload
-    assert payload["external_actions_performed"] is False
+@pytest.mark.parametrize("field", ["created_at", "deadline", "source_observed_at"])
+@pytest.mark.parametrize(
+    "value",
+    ["", "not-a-date", "2026-13-40T00:00:00Z", "2026-08-10", "2026-08-10T12:00:00", "9999-12-31T12:00:00-23:59"],
+)
+def test_times_must_be_rfc3339_with_a_timezone(field, value) -> None:
+    assert build_manager_plan([task("valid", **{field: "2026-08-10T12:00:00+09:00"})])["executable"]
+    with pytest.raises(InvalidTaskError, match=f"invalid {field}"):
+        build_manager_plan([task("broken", **{field: value})])

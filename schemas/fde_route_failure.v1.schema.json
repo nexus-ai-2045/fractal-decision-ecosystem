@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/nexus-ai-2045/fractal-decision-ecosystem/blob/main/schemas/fde_route_failure.v1.schema.json",
   "title": "FDE route_failure vocabulary v1",
-  "description": "route_failure 名の機械可読な正本。文書 (operating-card.md / docs/route-failures.md ほか) に散在していた固有名を enum として一元化する。名前の追加・削除は必ず本 schema と文書を同じ commit で更新する (scripts/fde_route_failure_check.py が同期を検査する)。下流 repo は本 schema を hash 検証付き配布物として取り込み、独自の正本を作らない。",
+  "description": "route_failure 名の機械可読な正本。名前の追加・削除は、この schema と docs/route-failures.md を同じ commit で更新する (scripts/fde_route_failure_check.py が同期を検査する)。取り込む側は独自の正本を作らない。",
   "type": "string",
   "enum": [
     "none",
@@ -33,104 +33,79 @@
   ],
   "x-definitions": {
     "none": {
-      "summary": "route failure なし。packet の既定値",
-      "source": "operating-card.md §0.0 ほか packet 雛形"
+      "summary": "失敗なし。packet の既定値"
     },
     "fde_boot_unread": {
-      "summary": "FDE boot gate を通らずに業務へ入った",
-      "source": "operating-card.md §0.0"
+      "summary": "FDE の最初の判定を通らずに作業へ入った"
     },
     "over_triage_visible": {
-      "summary": "Lite の内部判定 (YAML / 起動宣言) をユーザーへ毎回表示した",
-      "source": "docs/route-failures.md"
+      "summary": "小さい作業の内部判定を、毎回ユーザーへ表示した"
     },
     "full_trigger_missed": {
-      "summary": "Full trigger 該当作業を Lite のまま進めた",
-      "source": "docs/route-failures.md"
+      "summary": "詳しい判定が要る作業を、軽い判定のまま進めた"
     },
     "human_judgment_ignored": {
-      "summary": "ユーザーの補正・違和感・目的判断を取り込まず下層作業を続けた",
-      "source": "operating-card.md §0.2 rank 0 / §0.3"
+      "summary": "ユーザーの補正・違和感・目的の判断を取り込まず、下の作業を続けた"
     },
     "safety_gate_missed": {
-      "summary": "safety / Type1 / destructive / secret の判定を飛ばした",
-      "source": "operating-card.md §0.2 rank 1"
+      "summary": "安全・取り消せない操作・秘密情報の判定を飛ばした"
     },
     "main_thread_drift": {
-      "summary": "main thread / return_to / parent anchor から逸れたまま進めた",
-      "source": "operating-card.md §0.2 rank 2"
+      "summary": "本筋と戻り先から逸れたまま進めた"
     },
     "ssot_first_missed": {
-      "summary": "SSOT / route authority を確認せず経路選択・新規実装へ入った",
-      "source": "operating-card.md §0.2 rank 3 / §1.0.2 SSOT / Prior-Art First Gate"
+      "summary": "正本と経路の担当を確かめず、経路の選択や新規実装へ入った"
     },
     "prior_art_missed": {
-      "summary": "既存資産 (prior art) を探さず再生産した",
-      "source": "operating-card.md §1.0.2 SSOT / Prior-Art First Gate packet"
+      "summary": "既存の資産を探さずに作り直した"
     },
     "resource_gate_missed": {
-      "summary": "token / time / weekly / context の資源判定を飛ばした",
-      "source": "operating-card.md §0.2 rank 4"
+      "summary": "token・時間・文脈の残りの判定を飛ばした"
     },
     "required_sufficient_gate_missed": {
-      "summary": "required-sufficient (やりすぎ・足りなすぎ・抱え込み) の判定を飛ばした",
-      "source": "operating-card.md §0.2 rank 5 / §1.2 Required-Sufficient Orchestration Gate"
+      "summary": "やりすぎ・足りなすぎ・抱え込みの判定を飛ばした"
     },
     "evidence_loop_skipped": {
-      "summary": "delivery / evidence / fact label の確認 loop を省いた",
-      "source": "operating-card.md §0.2 rank 6 / §0.3 / §2.1.2 Communication Evidence Loop"
+      "summary": "到達・証拠・事実の区別を確かめる手順を省いた"
     },
     "verification_missing": {
-      "summary": "implementation / smoke / commit の検証を閉じずに完了扱いした",
-      "source": "operating-card.md §0.2 rank 7"
+      "summary": "実装や動作の検証を閉じずに完了とした"
     },
     "semantic_triage_missing": {
-      "summary": "意味・本線・既存資産・実行順の triage を経ずに次の 1 手へ進んだ",
-      "source": "operating-card.md §0.3"
+      "summary": "意味・本筋・既存資産・実行順を整理せずに次へ進んだ"
     },
     "fact_output_gate_missed": {
-      "summary": "fact tag (事実 / 推測 / 不明) なしで応答した",
-      "source": "core.md fact_label / operating-card.md §0.1 Fact Output Gate"
+      "summary": "事実・推測・不明の区別なしで答えた"
     },
     "thin_source_route_missed": {
-      "summary": "thin_source route の選択を誤った",
-      "source": "operating-card.md §1.0.1 Thin Source Routing Gate"
+      "summary": "薄い情報源から始める経路の選択を誤った"
     },
     "execution_assurance_missing": {
-      "summary": "gate / lint / wrapper への修復 cycle を忘れ文書だけで閉じた",
-      "source": "operating-card.md §1.1 Execution Assurance Cycle"
+      "summary": "検査や自動化への修復を忘れ、文書だけで閉じた"
     },
     "type1_wait_contract_missing": {
-      "summary": "解除条件 (wake_trigger / check_owner) の無い Type1 待ちを accepted / done にした",
-      "source": "operating-card.md §0.2 運用"
+      "summary": "解除の条件と確認する担当の無い承認待ちを、受理や完了とした"
     },
     "waiting_contract_missing": {
-      "summary": "waiting_contract なしで待機に入った",
-      "source": "search-orchestration.md §4.0.1 Delivery receipt gate"
+      "summary": "何を待つかの約束なしで待機に入った"
     },
     "cmux_send_gate_missed": {
-      "summary": "cmux 送信の失敗形 (not_found / Enter 未投入等) で同じ経路を繰り返した",
-      "source": "operating-card.md §2.1.0 CMUX Lane Send Gate"
+      "summary": "端末への送信に失敗した形のまま、同じ経路を繰り返した"
     },
     "send_gate_missed": {
-      "summary": "pre_send_decision (判断根拠) なしで送信した",
-      "source": "operating-card.md §2.1.1 External Review Gate の pre_send_decision"
+      "summary": "送る根拠の判断なしで送信した"
     },
     "send_path_unconfirmed": {
-      "summary": "submit 意図の送信で verify-submit / read-screen 確認を省いた",
-      "source": "docs/route-failures.md"
+      "summary": "送信の意図があるのに、届いたことの確認を省いた"
     },
     "liveness_stale": {
-      "summary": "相手 surface の生存確認が古いまま送信・判断した",
-      "source": "operating-card.md §2.1.0 CMUX Lane Send Gate packet"
+      "summary": "相手が動いているかの確認が古いまま、送信や判断をした"
     },
     "role_mismatch": {
-      "summary": "宛先 surface の role が想定と不一致のまま進めた",
-      "source": "operating-card.md §2.1.0 CMUX Lane Send Gate packet"
+      "summary": "宛先の役割が想定と違うまま進めた"
     },
     "new_surface_blocked": {
-      "summary": "新規面 5 条件を満たさない file / rule / SSOT / workflow / axis / layer 作成",
-      "source": "axis-registry.md §対応づけ前に新規面を作らない"
+      "summary": "条件を満たさない新しい file・規則・正本・手順を作った"
     }
   }
 }

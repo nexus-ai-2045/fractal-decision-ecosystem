@@ -2,7 +2,7 @@
 
 FDE の repo-local ADR 置き場。
 
-決定は書いた時点の記録として残す。本文に出てくるファイルの一部（`ROADMAP.md`、`PUBLIC_READY.md`、公開前の検査など）は、この公開版には入れていない。ADR-0002 と ADR-0008 も、外したファイルだけを扱うので入れていない。
+決定は書いた時点の記録として残す。本文に出てくるファイルの一部（`ROADMAP.md`、`PUBLIC_READY.md`、`operating-card.md`、`search-orchestration.md`、`dependency-registry.md`、`ai-development-living-harness.md`、公開前の検査など）は、ここには入れていない。今の考え方と手順は [Wiki](../docs/wiki/index.md) にあり、昔のファイル名の行き先は[この表](../docs/wiki/old-files.md)で分かる。ADR-0002 と ADR-0008 も、外したファイルだけを扱うので入れていない。
 
 ## ルール
 
