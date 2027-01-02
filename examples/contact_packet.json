@@ -1,0 +1,39 @@
+{
+  "schema_version": "fde.contact_packet.v1",
+  "packet_id": "contact-review-001",
+  "actor": "local-agent",
+  "peer": "peer-agent",
+  "purpose": "exchange minimized reviewable summary",
+  "identity": {
+    "verification_method": "shared-registry-pin",
+    "verification_evidence": "registry:peer-agent:v1"
+  },
+  "consent": {
+    "consent_scope": "summary-only no-secret",
+    "expiry": "2026-12-31T00:00:00+00:00",
+    "revocation": "user-settings-revoke-contact"
+  },
+  "data_boundary": {
+    "sensitivity": "internal",
+    "recipient_class": "trusted_peer",
+    "allowed_fields": [
+      "summary",
+      "status"
+    ],
+    "redaction_required": true,
+    "ttl": "24h",
+    "checksum": "sha256:0123456789abcdef0123456789abcdef",
+    "human_approved_at": "2026-08-07T12:00:00+00:00",
+    "no_raw_source_pointer": true
+  },
+  "safety": {
+    "blocklist": [],
+    "replay_protection": "nonce-and-expiry",
+    "transport_adapter_status": "unapproved"
+  },
+  "closure": {
+    "decision": "review_ready",
+    "next_contact_allowed": false,
+    "evidence_pointer": "receipt:contact-review-001"
+  }
+}

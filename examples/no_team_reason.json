@@ -1,0 +1,8 @@
+{
+  "schema_version": "fde.team_plan.v1",
+  "kind": "no_team_reason",
+  "task": "fix typo in docs only",
+  "reason_code": "tiny_task",
+  "reason": "single-file docs typo with no branching surfaces",
+  "stopline_owner": "main_runtime"
+}

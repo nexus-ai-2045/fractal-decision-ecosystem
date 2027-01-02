@@ -1,0 +1,31 @@
+{
+  "schema_version": "fde.team_plan.v1",
+  "kind": "team_plan",
+  "task": "nontrivial multi-surface verification",
+  "roles": [
+    "main_runtime",
+    "reviewer",
+    "implementer"
+  ],
+  "delegate_plan": [
+    {
+      "role": "reviewer",
+      "returns": [
+        "evidence",
+        "blocker",
+        "review_packet"
+      ]
+    },
+    {
+      "role": "implementer",
+      "returns": [
+        "diff",
+        "smoke",
+        "blocker"
+      ]
+    }
+  ],
+  "return_contract": "typed receipts only; no raw chat absorption",
+  "adoption_gate": "main_runtime adopts after human review when required",
+  "stopline_owner": "main_runtime"
+}

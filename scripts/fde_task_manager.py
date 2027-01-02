@@ -15,42 +15,30 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from jsonschema import FormatChecker, ValidationError, validate
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import fde_common as common  # noqa: E402
 
-
-SCHEMA = "fde.manager_task.v1"
-ROOT = Path(__file__).resolve().parents[1]
-TASK_SCHEMA = json.loads(
-    (ROOT / "schemas" / "fde_manager_task.v1.schema.json").read_text(encoding="utf-8")
-)
+TASK_SCHEMA = common.load_schema("fde_manager_task.v1")
+SCHEMA = TASK_SCHEMA["properties"]["schema"]["const"]
 MAX_INPUT_BYTES = 2 * 1024 * 1024
-REQUIRED_FIELDS = {
-    "schema",
-    "task_id",
-    "title",
-    "created_at",
-    "people_impact",
-    "commitment",
-    "deadline",
-    "harm_risk",
-    "external_boundary",
-    "runnable",
-    "blocked_reason",
-    "workflow_manifest",
-    "target_repo",
-    "closure_rule",
-}
-EXTERNAL_BOUNDARIES = {
-    "external_send",
-    "publication",
-    "git_push",
-    "pull_request",
-    "merge",
-    "billing",
-    "credential",
-    "auth",
-    "settings",
-    "destructive",
+HOUR = 60 * 60
+DEADLINE_WEIGHTS = (
+    (24 * HOUR, 700, "deadline_within_24h"),
+    (7 * 24 * HOUR, 300, "deadline_within_7d"),
+)
+WEIGHTS = {
+    "commitment": {"explicit": (500, "explicit_commitment"), "implied": (200, "implied_commitment")},
+    "people_impact": {
+        "waiting_person": (400, "waiting_person"),
+        "team_blocked": (350, "team_blocked"),
+        "other": (100, "people_impact"),
+    },
+    "harm_risk": {
+        "safety": (900, "safety_risk"),
+        "financial": (600, "financial_risk"),
+        "data": (500, "data_risk"),
+        "reputation": (300, "reputation_risk"),
+    },
 }
 
 
@@ -61,7 +49,7 @@ class InvalidTaskError(ValueError):
 def _parse_time(value: str, field: str) -> datetime:
     try:
         parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except (AttributeError, ValueError) as exc:
+    except ValueError as exc:
         raise InvalidTaskError(f"invalid {field}") from exc
     if parsed.tzinfo is None:
         raise InvalidTaskError(f"{field} must include timezone")
@@ -69,63 +57,22 @@ def _parse_time(value: str, field: str) -> datetime:
 
 
 def _priority(task: dict[str, Any], now: datetime) -> tuple[int, list[str]]:
-    score = 0
-    reasons: list[str] = []
-    deadline = task["deadline"]
-    if deadline:
-        deadline_at = _parse_time(deadline, "deadline")
-        seconds_left = (deadline_at - now).total_seconds()
+    hits = []
+    if task["deadline"]:
+        seconds_left = (_parse_time(task["deadline"], "deadline") - now).total_seconds()
         if seconds_left < 0:
-            score += 1000
-            reasons.append("overdue")
-        elif seconds_left <= 24 * 60 * 60:
-            score += 700
-            reasons.append("deadline_within_24h")
-        elif seconds_left <= 7 * 24 * 60 * 60:
-            score += 300
-            reasons.append("deadline_within_7d")
-
-    if task["commitment"] == "explicit":
-        score += 500
-        reasons.append("explicit_commitment")
-    elif task["commitment"] == "implied":
-        score += 200
-        reasons.append("implied_commitment")
-
-    if task["people_impact"] == "waiting_person":
-        score += 400
-        reasons.append("waiting_person")
-    elif task["people_impact"] == "team_blocked":
-        score += 350
-        reasons.append("team_blocked")
-    elif task["people_impact"] == "other":
-        score += 100
-        reasons.append("people_impact")
-
-    if task["harm_risk"] == "safety":
-        score += 900
-        reasons.append("safety_risk")
-    elif task["harm_risk"] == "financial":
-        score += 600
-        reasons.append("financial_risk")
-    elif task["harm_risk"] == "reputation":
-        score += 300
-        reasons.append("reputation_risk")
-    elif task["harm_risk"] == "data":
-        score += 500
-        reasons.append("data_risk")
-
-    if not reasons:
-        reasons.append("internal_queue")
-    return score, reasons
+            hits.append((1000, "overdue"))
+        else:
+            hits += [(w, reason) for limit, w, reason in DEADLINE_WEIGHTS if seconds_left <= limit][:1]
+    hits += [table[task[field]] for field, table in WEIGHTS.items() if task[field] in table]
+    return sum(weight for weight, _ in hits), [reason for _, reason in hits] or ["internal_queue"]
 
 
 def _route(task: dict[str, Any]) -> tuple[str, bool, str]:
-    boundary = task["external_boundary"]
-    if boundary in EXTERNAL_BOUNDARIES:
-        return "human_review_required", False, "waiting_human_review"
-    if boundary not in {"none", None}:
+    if task["external_boundary"] == "unknown":
         return "human_review_required", False, "unknown_external_boundary"
+    if task["external_boundary"] != "none":
+        return "human_review_required", False, "waiting_human_review"
     if not task["runnable"] or task["blocked_reason"]:
         return "self_resolve", False, "blocked"
     if not task["workflow_manifest"]:
@@ -133,25 +80,16 @@ def _route(task: dict[str, Any]) -> tuple[str, bool, str]:
     return "target_workflow", True, "ready"
 
 
-def normalize_task(
-    payload: dict[str, Any], *, now: datetime | None = None
-) -> dict[str, Any]:
-    missing = sorted(REQUIRED_FIELDS - payload.keys())
+def normalize_task(payload: dict[str, Any], *, now: datetime | None = None) -> dict[str, Any]:
+    missing = sorted(set(TASK_SCHEMA["required"]) - payload.keys())
     if missing:
         raise InvalidTaskError(f"missing fields: {', '.join(missing)}")
     if payload["schema"] != SCHEMA:
         raise InvalidTaskError("unsupported schema")
-    try:
-        validate(payload, TASK_SCHEMA, format_checker=FormatChecker())
-    except ValidationError as exc:
-        raise InvalidTaskError("invalid task schema") from exc
-    if not isinstance(payload["task_id"], str) or not payload["task_id"].strip():
-        raise InvalidTaskError("invalid task_id")
-    if payload["closure_rule"] != "evidence_required":
-        raise InvalidTaskError("closure_rule must be evidence_required")
+    if not common.is_valid(TASK_SCHEMA, payload):
+        raise InvalidTaskError("invalid task schema")
     created_at = _parse_time(payload["created_at"], "created_at")
-    current = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
-    score, reasons = _priority(payload, current)
+    score, reasons = _priority(payload, (now or datetime.now(timezone.utc)).astimezone(timezone.utc))
     route, execute, state = _route(payload)
     return {
         **payload,
@@ -165,35 +103,25 @@ def normalize_task(
 
 
 def build_manager_plan(
-    tasks: list[dict[str, Any]],
-    *,
-    now: datetime | None = None,
-    limit: int = 3,
+    tasks: list[dict[str, Any]], *, now: datetime | None = None, limit: int = 3
 ) -> dict[str, Any]:
     if not 1 <= limit <= 3:
         raise ValueError("limit must be between 1 and 3")
     current = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
-    normalized = [normalize_task(item, now=current) for item in tasks]
-    task_ids = [item["task_id"] for item in normalized]
-    if len(task_ids) != len(set(task_ids)):
-        raise InvalidTaskError("duplicate task_id")
-    normalized.sort(
-        key=lambda item: (
-            -item["priority_score"],
-            item["created_at"],
-            item["task_id"],
-        )
+    ordered = sorted(
+        (normalize_task(item, now=current) for item in tasks),
+        key=lambda item: (-item["priority_score"], item["created_at"], item["task_id"]),
     )
-    selected = normalized[:limit]
+    if len({item["task_id"] for item in ordered}) != len(ordered):
+        raise InvalidTaskError("duplicate task_id")
+    selected = ordered[:limit]
     return {
         "schema": "fde.manager_plan.v1",
         "generated_at": current.isoformat(),
         "goal": "他者への迷惑を止め、約束を守り、証拠ある完了を増やす",
         "selected": selected,
-        "queued": normalized[limit:],
-        "decision_box": [
-            item for item in selected if item["route"] == "human_review_required"
-        ],
+        "queued": ordered[limit:],
+        "decision_box": [item for item in selected if item["route"] == "human_review_required"],
         "executable": [item for item in selected if item["execute"]],
         "external_actions_performed": False,
     }
@@ -219,9 +147,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
     try:
-        tasks = _load_tasks(args.input)
-        result = build_manager_plan(tasks, limit=args.limit)
-    except (InvalidTaskError, OSError, json.JSONDecodeError, ValueError) as exc:
+        result = build_manager_plan(_load_tasks(args.input), limit=args.limit)
+    except (OSError, ValueError, RecursionError) as exc:
         result = {
             "schema": "fde.manager_plan.v1",
             "state": "blocked",
@@ -229,10 +156,8 @@ def main(argv: list[str] | None = None) -> int:
             "reason": str(exc),
             "external_actions_performed": False,
         }
-        print(json.dumps(result, ensure_ascii=False, indent=2))
-        return 1
     print(json.dumps(result, ensure_ascii=False, indent=2))
-    return 0
+    return 1 if result.get("state") == "blocked" else 0
 
 
 if __name__ == "__main__":

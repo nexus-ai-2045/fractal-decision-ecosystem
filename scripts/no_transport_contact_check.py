@@ -6,12 +6,12 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
-
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
-CONTRACT = ROOT / "ai-contact-safety-contract.md"
-CONTACT_SCHEMA = ROOT / "schemas" / "fde_contact_packet.v1.schema.json"
-CONTACT_VALIDATOR = ROOT / "scripts" / "fde_contact_packet.py"
+CONTRACT = "ai-contact-safety-contract.md"
+SCHEMA = "schemas/fde_contact_packet.v1.schema.json"
+VALIDATOR = "scripts/fde_contact_packet.py"
 
 REQUIRED_CONTRACT_TERMS = (
     "contact packet schema 候補",
@@ -26,12 +26,19 @@ REQUIRED_CONTRACT_TERMS = (
     "transport_adapter_status: unapproved",
     "contact は `blocked`",
     "transport adapter は未承認",
-    "schemas/fde_contact_packet.v1.schema.json",
+    SCHEMA,
     "fde.contact_packet.v1",
-    "scripts/fde_contact_packet.py",
+    VALIDATOR,
 )
-
-FORBIDDEN_TRANSPORT_IMPLEMENTATION_TERMS = (
+PINNED = {
+    ("schema_version",): ("fde.contact_packet.v1", "schema_version const must be fde.contact_packet.v1"),
+    ("safety", "transport_adapter_status"): (
+        "unapproved",
+        "schema must pin transport_adapter_status to unapproved",
+    ),
+    ("closure", "next_contact_allowed"): (False, "schema must pin closure.next_contact_allowed to false"),
+}
+TRANSPORT_TERMS = (
     "BluetoothSocket",
     "navigator.bluetooth",
     "wifiDirect",
@@ -41,77 +48,57 @@ FORBIDDEN_TRANSPORT_IMPLEMENTATION_TERMS = (
     "cloud_relay_send",
     "nearbyConnection",
 )
+CODE_PATTERNS = ("*.py", "*.ps1", "*.html", "*.toml")
 
 
-def _text_files() -> list[Path]:
-    paths: list[Path] = []
-    for pattern in ("*.py", "*.ps1", "*.html", "*.toml"):
-        paths.extend(ROOT.rglob(pattern))
-    return sorted(
-        path
-        for path in set(paths)
-        if ".git" not in path.parts and "__pycache__" not in path.parts
-        and path != Path(__file__).resolve()
-    )
+def _const(schema: dict[str, Any], path: tuple[str, ...]) -> Any:
+    for key in path:
+        schema = schema.get("properties", {}).get(key, {})
+    return schema.get("const")
 
 
-def evaluate() -> dict[str, object]:
-    errors: list[str] = []
-    if not CONTRACT.exists():
-        errors.append("ai-contact-safety-contract.md is missing")
-        contract_text = ""
-    else:
-        contract_text = CONTRACT.read_text(encoding="utf-8")
+def _schema_errors(path: Path) -> list[str]:
+    if not path.exists():
+        return [f"{SCHEMA} is missing"]
+    try:
+        schema = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        return [f"contact schema unreadable: {type(error).__name__}"]
+    return [
+        f"contact {message}"
+        for keys, (value, message) in PINNED.items()
+        if json.dumps(_const(schema, keys)) != json.dumps(value)
+    ]
 
-    for term in REQUIRED_CONTRACT_TERMS:
-        if term not in contract_text:
-            errors.append(f"AI contact contract missing required term: {term}")
 
-    if not CONTACT_SCHEMA.exists():
-        errors.append("schemas/fde_contact_packet.v1.schema.json is missing")
-    else:
-        try:
-            schema = json.loads(CONTACT_SCHEMA.read_text(encoding="utf-8"))
-            if schema.get("properties", {}).get("schema_version", {}).get("const") != (
-                "fde.contact_packet.v1"
-            ):
-                errors.append("contact schema_version const must be fde.contact_packet.v1")
-            transport_const = (
-                schema.get("properties", {})
-                .get("safety", {})
-                .get("properties", {})
-                .get("transport_adapter_status", {})
-                .get("const")
-            )
-            if transport_const != "unapproved":
-                errors.append(
-                    "contact schema must pin transport_adapter_status to unapproved"
-                )
-            next_allowed = (
-                schema.get("properties", {})
-                .get("closure", {})
-                .get("properties", {})
-                .get("next_contact_allowed", {})
-            )
-            if next_allowed.get("const") is not False:
-                errors.append(
-                    "contact schema must pin closure.next_contact_allowed to false"
-                )
-        except (OSError, UnicodeError, json.JSONDecodeError) as error:
-            errors.append(f"contact schema unreadable: {type(error).__name__}")
-
-    if not CONTACT_VALIDATOR.exists():
-        errors.append("scripts/fde_contact_packet.py is missing")
-
-    for path in _text_files():
+def _transport_errors(root: Path) -> list[str]:
+    errors = []
+    # suffix で選ぶと、`.py` のような拡張子だけの名前を見逃す。
+    for path in sorted(item for item in root.rglob("*") if any(map(item.match, CODE_PATTERNS))):
+        if {".git", "__pycache__"} & set(path.parts) or path == Path(__file__).resolve():
+            continue
         text = path.read_text(encoding="utf-8", errors="ignore")
-        relpath = path.relative_to(ROOT).as_posix()
-        for term in FORBIDDEN_TRANSPORT_IMPLEMENTATION_TERMS:
-            if term in text:
-                errors.append(f"{relpath}: transport implementation term is not approved: {term}")
+        name = path.relative_to(root).as_posix()
+        errors += [
+            f"{name}: transport implementation term is not approved: {term}"
+            for term in TRANSPORT_TERMS
+            if term in text
+        ]
+    return errors
 
+
+def evaluate(root: Path = ROOT) -> dict[str, object]:
+    contract = root / CONTRACT
+    found = contract.exists()
+    text = contract.read_text(encoding="utf-8") if found else ""
+    errors = [] if found else [f"{CONTRACT} is missing"]
+    errors += [f"AI contact contract missing required term: {x}" for x in REQUIRED_CONTRACT_TERMS if x not in text]
+    errors += _schema_errors(root / SCHEMA)
+    if not (root / VALIDATOR).exists():
+        errors.append(f"{VALIDATOR} is missing")
+    errors += _transport_errors(root)
     return {
-        "overall": "ok" if not errors else "error",
+        "overall": "error" if errors else "ok",
         "external_actions_performed": False,
         "errors": errors,
         "transport_adapter_approved": False,
@@ -122,14 +109,12 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--json", action="store_true", help="Print machine-readable JSON.")
     args = parser.parse_args()
-
     result = evaluate()
     if args.json:
         print(json.dumps(result, ensure_ascii=False, indent=2))
     else:
         print(f"FDE NO-TRANSPORT CONTACT CHECK {result['overall'].upper()}")
-        print(f"external_actions_performed: {str(result['external_actions_performed']).lower()}")
-        print(f"transport_adapter_approved: {str(result['transport_adapter_approved']).lower()}")
+        print("external_actions_performed: false\ntransport_adapter_approved: false")
         for error in result["errors"]:
             print(f"- {error}")
     return 0 if result["overall"] == "ok" else 1
