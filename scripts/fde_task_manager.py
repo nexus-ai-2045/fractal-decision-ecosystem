@@ -48,17 +48,16 @@ class InvalidTaskError(ValueError):
 
 def _parse_time(value: str, field: str) -> datetime:
     try:
-        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError as exc:
-        raise InvalidTaskError(f"invalid {field}") from exc
-    if parsed.tzinfo is None:
-        raise InvalidTaskError(f"{field} must include timezone")
-    return parsed.astimezone(timezone.utc)
+        if common.is_rfc3339(value):
+            return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(timezone.utc)
+    except (ValueError, OverflowError):
+        pass
+    raise InvalidTaskError(f"invalid {field}: RFC 3339 date-time with timezone is required")
 
 
 def _priority(task: dict[str, Any], now: datetime) -> tuple[int, list[str]]:
     hits = []
-    if task["deadline"]:
+    if task["deadline"] is not None:
         seconds_left = (_parse_time(task["deadline"], "deadline") - now).total_seconds()
         if seconds_left < 0:
             hits.append((1000, "overdue"))
@@ -89,6 +88,8 @@ def normalize_task(payload: dict[str, Any], *, now: datetime | None = None) -> d
     if not common.is_valid(TASK_SCHEMA, payload):
         raise InvalidTaskError("invalid task schema")
     created_at = _parse_time(payload["created_at"], "created_at")
+    if "source_observed_at" in payload:
+        _parse_time(payload["source_observed_at"], "source_observed_at")
     score, reasons = _priority(payload, (now or datetime.now(timezone.utc)).astimezone(timezone.utc))
     route, execute, state = _route(payload)
     return {

@@ -112,3 +112,14 @@ def test_cli_prints_a_plan_and_keeps_utf8(tmp_path, cli) -> None:
     assert plan["selected"][0]["task_id"] == "safe"
     assert "results" not in plan
     assert plan["external_actions_performed"] is False
+
+
+@pytest.mark.parametrize("field", ["created_at", "deadline", "source_observed_at"])
+@pytest.mark.parametrize(
+    "value",
+    ["", "not-a-date", "2026-13-40T00:00:00Z", "2026-08-10", "2026-08-10T12:00:00", "9999-12-31T12:00:00-23:59"],
+)
+def test_times_must_be_rfc3339_with_a_timezone(field, value) -> None:
+    assert build_manager_plan([task("valid", **{field: "2026-08-10T12:00:00+09:00"})])["executable"]
+    with pytest.raises(InvalidTaskError, match=f"invalid {field}"):
+        build_manager_plan([task("broken", **{field: value})])
